@@ -1,0 +1,73 @@
+#include "/lib/Head/RenderScale.glsl"
+
+#if defined RENDER_SCALED && UPSCALE_METHOD == 2 && UPSCALE_VIEW == 0
+
+uniform sampler2D colortex3;
+uniform sampler2D coef_scaler;
+uniform sampler2D coef_usm;
+
+layout(rgba16f) uniform writeonly image2D nisOutImage;
+
+float kScaleX;
+float kScaleY;
+float kSrcNormX;
+float kSrcNormY;
+
+const float nisSlider = clamp(float(NIS_SHARPNESS), 0.0, 1.0) - 0.5;
+const float nisMaxScale = nisSlider >= 0.0 ? 1.25 : 1.75;
+const float nisMinScale = nisSlider >= 0.0 ? 1.25 : 1.0;
+const float nisLimitScale = nisSlider >= 0.0 ? 1.25 : 1.0;
+
+const float kDetectRatio = 2.0 * 1127.0 / 1024.0;
+const float kDetectThres = 64.0 / 1024.0;
+const float kMinContrastRatio = 2.0;
+const float kMaxContrastRatio = 10.0;
+const float kRatioNorm = 1.0 / (kMaxContrastRatio - kMinContrastRatio);
+const float kContrastBoost = 1.0;
+const float kEps = 1.0 / 255.0;
+const float kSharpStartY = 0.45;
+const float kSharpEndY = 0.9;
+const float kSharpScaleY = 1.0 / (kSharpEndY - kSharpStartY);
+const float kSharpStrengthMin = max(0.0, 0.4 + nisSlider * nisMinScale * 1.2);
+const float kSharpStrengthMax = 1.6 + nisSlider * nisMaxScale * 1.8;
+const float kSharpStrengthScale = kSharpStrengthMax - kSharpStrengthMin;
+const float kSharpLimitMin = max(0.1, 0.14 + nisSlider * nisLimitScale * 0.32);
+const float kSharpLimitMax = 0.5 + nisSlider * nisLimitScale * 0.6;
+const float kSharpLimitScale = kSharpLimitMax - kSharpLimitMin;
+
+vec4 nisSampleInput(sampler2D source, vec2 uv) {
+    return textureLod(source, min(uv, (renderSize - 0.5) * nativePixelSize), 0.0);
+}
+
+#define NIS_GLSL 1
+#define NIS_SCALER 1
+#define NIS_CLAMP_OUTPUT 1
+#define NIS_BLOCK_WIDTH 32
+#define NIS_BLOCK_HEIGHT 24
+#define NIS_THREAD_GROUP_SIZE 256
+#define in_texture colortex3
+#define out_texture nisOutImage
+#define sampler2D(source, state) source
+#define textureLod(source, uv, level) nisSampleInput(source, uv)
+
+#include "/lib/Upscale/NIS_Scaler.glsl"
+
+layout(local_size_x = NIS_THREAD_GROUP_SIZE) in;
+const vec2 workGroupsRender = vec2(8.0, 0.041666667);
+
+void main() {
+    kScaleX = renderSize.x * nativePixelSize.x;
+    kScaleY = renderSize.y * nativePixelSize.y;
+    kSrcNormX = nativePixelSize.x;
+    kSrcNormY = nativePixelSize.y;
+    NVScaler(gl_WorkGroupID.xy, gl_LocalInvocationID.x);
+}
+
+#else
+
+layout(local_size_x = 1) in;
+const ivec3 workGroups = ivec3(1, 1, 1);
+
+void main() {}
+
+#endif
