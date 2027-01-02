@@ -5,8 +5,6 @@
         #include "/program/Post/UpscaleTemporal.frag"
     #elif UPSCALE_METHOD == 3
         #include "/program/Post/UpscaleLanczos.frag"
-    #elif UPSCALE_METHOD == 2
-        #include "/program/Post/UpscaleNIS.frag"
     #else
         #include "/program/Post/UpscaleEASU.frag"
     #endif

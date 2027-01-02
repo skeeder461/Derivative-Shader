@@ -22,6 +22,11 @@ layout(location = 0) out vec4 reflectionData;
 
 #include "/lib/Surface/ScreenSpaceReflections.glsl"
 
+#ifdef PT_REFLECTIONS
+	#define PT_TRACE_PATHS
+	#include "/lib/Lighting/PathTracing.glsl"
+#endif
+
 uniform int bossBattle;
 
 vec3 ComputeFakeSkyReflection(in vec3 reflectWorldDir) {
@@ -65,7 +70,17 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 	
 	float NdotV = max(1e-6, dot(normal, -viewDir));
 	//#ifdef HQ_TRACING
+	#ifdef PT_REFLECTIONS
+		vec3 tracedColor;
+		float tracedDistance;
+		bool traced = PtReflect(viewPos, rayDir, normal, 1.0, tracedColor, tracedDistance);
+		bool hit = traced;
+		if (!traced) hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
+		vec3 hitColor = traced ? tracedColor : texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+	#else
 		bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
+		vec3 hitColor = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+	#endif
 	//#else
 	//	bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
 	//#endif
@@ -74,7 +89,7 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 
 	if (hit) {
 		// reflection = textureLod(colortex4, screenPos.xy * screenPixelSize, int(8.0 * sqrt(material.roughness))).rgb;
-		reflection = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+		reflection = hitColor;
 	} else {
 		float NdotU = saturate((dot(normal, gbufferModelView[1].xyz) + 0.7) * 2.0) * 0.75 + 0.25;
 		reflection = ComputeFakeSkyReflection(mat3(gbufferModelViewInverse) * rayDir);
@@ -98,6 +113,9 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 		//specular *= 1.0 - saturate(material.roughness * 4.0 - 1.5);	//roughness clamp
 		vec3 reflectViewPos = ScreenToViewSpace(vec3(screenPos.xy * screenPixelSize, GetDepthFix(ivec2(screenPos.xy))));
 		float rDist = distance(reflectViewPos, viewPos);
+		#ifdef PT_REFLECTIONS
+			if (traced) rDist = tracedDistance;
+		#endif
 
 		dist = saturate(max(rDist * 2.0, material.roughness * 3.0));
 	} else {

@@ -23,6 +23,11 @@ layout(location = 0) out vec4 reflectionData;
 
 #include "/lib/Surface/ScreenSpaceReflections.glsl"
 
+#ifdef PT_REFLECTIONS
+	#define PT_TRACE_PATHS
+	#include "/lib/Lighting/PathTracing.glsl"
+#endif
+
 #include "/lib/Atmosphere/Fogs.glsl"
 
 vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 screenPos, Material material, in vec3 viewPos) {	
@@ -51,7 +56,17 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 	
 	float NdotV = max(1e-6, dot(-viewDir, normal));
 	//#ifdef HQ_TRACING
+	#ifdef PT_REFLECTIONS
+		vec3 tracedColor;
+		float tracedDistance;
+		bool traced = PtReflect(viewPos, rayDir, normal, 1.0, tracedColor, tracedDistance);
+		bool hit = traced;
+		if (!traced) hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
+		vec3 hitColor = traced ? tracedColor : texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+	#else
 		bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
+		vec3 hitColor = texelFetch(colortex4, ivec2(screenPos.xy), 0).rgb;
+	#endif
 	//#else
 	//	bool hit = ScreenSpaceRayTrace(viewPos, rayDir, dither, uint(RAYTRACE_SAMPLES * oneMinus(material.roughness)), screenPos);
 	//#endif
@@ -61,6 +76,9 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 
 	vec3 reflectViewPos = ScreenToViewSpace(vec3(screenPos.xy * screenPixelSize, GetDepthFix(ivec2(screenPos.xy))));
 	float rDist = distance(reflectViewPos, viewPos);
+		#ifdef PT_REFLECTIONS
+			if (traced) rDist = tracedDistance;
+		#endif
 
 	//reflection /= compositeOutputFactor;
 	NetherFog(reflection, rDist);
@@ -82,6 +100,9 @@ vec4 CalculateSpecularReflections(/*inout vec3 color, */in vec3 normal, in vec3 
 		//specular *= 1.0 - saturate(material.roughness * 4.0 - 1.5);	//roughness clamp
 		//vec3 reflectViewPos = ScreenToViewSpace(screenPos.xy, GetDepthFix(screenPos.xy));
 		//float rDist = distance(reflectViewPos, viewPos);
+		#ifdef PT_REFLECTIONS
+			if (traced) rDist = tracedDistance;
+		#endif
 
 		dist = saturate(max(rDist * 2.0, material.roughness * 3.0));
 		//specular = mix(specular, 1.0, material.isMetal);

@@ -60,7 +60,7 @@ vec2 toBufferUV(vec2 uv) {
     #ifdef RENDER_SCALED
         return clamp(uv, 0.5 * renderPixel, 1.0 - 0.5 * renderPixel) * renderRatio;
     #else
-        return uv;
+        return clamp(uv, 0.5 * nativePixelSize, 1.0 - 0.5 * nativePixelSize);
     #endif
 }
 

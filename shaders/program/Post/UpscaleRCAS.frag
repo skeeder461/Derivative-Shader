@@ -16,7 +16,7 @@ void main() {
     ivec2 texel = ivec2(gl_FragCoord.xy);
     vec3 e = texelFetch(colortex3, texel, 0).rgb;
 
-    #if !defined RENDER_SCALED || UPSCALE_VIEW == 1 || UPSCALE_METHOD == 2
+    #if !defined RENDER_SCALED || UPSCALE_VIEW == 1
         sceneColor = e;
     #else
         vec3 b = fetchsharp(texel + ivec2( 0, -1));

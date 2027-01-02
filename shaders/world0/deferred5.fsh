@@ -37,6 +37,14 @@ uniform sampler2D shadowcolor1;
 
 #include "/lib/Head/Functions.inc"
 
+#ifdef PT_SHADOWS
+	#include "/lib/Lighting/PtResolve.glsl"
+#endif
+
+#ifdef COLORED_LIGHTING_ACTIVE
+	#include "/lib/Lighting/ColoredLight.glsl"
+#endif
+
 #include "/lib/Lighting/SunLighting.glsl"
 #include "/lib/Atmosphere/DynamicWeather.glsl"
 
@@ -313,12 +321,17 @@ void main() {
 			sceneData += subsurfaceScattering * sunlightMult;
 		}
 
+		#ifdef PT_SHADOWS
+			vec4 ptLight = PtResolveLight(worldNormal, viewPos, worldPos);
+		#endif
+
 		vec3 shadow = vec3(0.0);
 		vec3 specular = vec3(0.0);
 		if (NdotL > 1e-3) {
 			float penumbraScale = max(blockerSearch.x / distortFactor, 2.0 / realShadowMapRes);
 			if (distanceFade < 1.0) shadow = PercentageCloserFilter(shadowProjPos, dither, penumbraScale);
 			shadow = mix(shadow, vec3(1.0), distanceFade);
+
 
 			#ifdef SCREEN_SPACE_SHADOWS
 				if (maxOf(shadow) > 1e-6) {

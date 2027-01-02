@@ -1,0 +1,254 @@
+#include "/Settings.glsl"
+
+#ifdef PT_SHADOWS
+
+layout (local_size_x = 8, local_size_y = 8) in;
+
+#if PT_RESOLUTION == 2
+	const vec2 workGroupsRender = vec2(0.5, 0.5);
+#else
+	const vec2 workGroupsRender = vec2(1.0, 1.0);
+#endif
+
+#include "/lib/Head/Common.inc"
+#include "/lib/Head/Uniforms.inc"
+#include "/lib/Lighting/PtCommon.glsl"
+
+layout (rgba32f) uniform image2D ptHistoryImage;
+layout (rgba32f) uniform image2D ptGeometryImage;
+layout (rgba16f) uniform image2D ptWorkImage;
+layout (rgba16f) uniform image2D ptFilterImage;
+
+#define PT_DENOISE_AMOUNT (PT_DENOISE_STRENGTH * PT_DENOISE_STRENGTH * 0.4)
+#define PT_HISTORY_LENGTH (1.0 + floor(PT_DENOISE_AMOUNT * 47.0))
+
+ivec2 PtTraceSize() {
+	return min(ivec2(ceil(renderSize / float(PT_RESOLUTION))), imageSize(ptWorkImage));
+}
+
+ivec2 PtFullPixel(in ivec2 texel, in int frame) {
+	return min(texel * PT_RESOLUTION + PtJitter(frame), ivec2(renderSize) - 1);
+}
+
+vec2 PtPixelUV(in ivec2 pixel) {
+	vec2 uv = (vec2(pixel) + 0.5) / renderSize;
+	#ifdef JITTER_ENABLED
+		uv -= taaOffset * 0.5;
+	#endif
+	return uv;
+}
+
+#if PT_PASS == 0
+
+#include "/lib/Lighting/PathTracing.glsl"
+
+void PtStoreEmpty(in ivec2 texel, in ivec2 currentOffset, in vec4 geometry) {
+	imageStore(ptWorkImage, texel, vec4(0.0, 0.0, 0.0, -1.0));
+	imageStore(ptHistoryImage, texel + currentOffset, vec4(0.0));
+	imageStore(ptGeometryImage, texel + currentOffset, geometry);
+}
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 traceSize = PtTraceSize();
+	if (any(greaterThanEqual(texel, traceSize))) return;
+
+	int halfHeight = imageSize(ptHistoryImage).y / 2;
+	ivec2 currentOffset = ivec2(0, (frameCounter & 1) * halfHeight);
+	ivec2 previousOffset = ivec2(0, halfHeight - currentOffset.y);
+
+	ivec2 pixel = PtFullPixel(texel, frameCounter);
+	float depth = texelFetch(depthtex0, pixel, 0).x;
+	bool isHand = depth < 0.56;
+	if (isHand) depth += 0.38;
+	if (depth >= 1.0) {
+		PtStoreEmpty(texel, currentOffset, vec4(0.0));
+		return;
+	}
+
+	vec2 uv = PtPixelUV(pixel);
+	vec3 ndc = vec3(uv, depth) * 2.0 - 1.0;
+	vec3 viewPosition = projMAD(gbufferProjectionInverse, ndc) / (gbufferProjectionInverse[2].w * ndc.z + gbufferProjectionInverse[3].w);
+
+	vec3 worldNormal = mat3(gbufferModelViewInverse) * DecodeNormal(texelFetch(colortex3, pixel, 0).xy);
+	int materialID = int(texelFetch(colortex7, pixel, 0).z * 255.0);
+	if (materialID == 6 || materialID == 27 || materialID == 28 || materialID == 33) worldNormal = vec3(0.0, 1.0, 0.0);
+
+	vec3 playerPosition = mat3(gbufferModelViewInverse) * viewPosition + gbufferModelViewInverse[3].xyz;
+	vec3 origin = PtToGrid(playerPosition) + worldNormal * 0.03;
+	vec4 geometry = vec4(PtPackNormal(worldNormal), -viewPosition.z, 0.0, 0.0);
+
+	if (!PtInside(ivec3(floor(origin)))) {
+		PtStoreEmpty(texel, currentOffset, geometry);
+		return;
+	}
+
+	PtSeedRandom(vec2(pixel));
+	bool nearbyLights;
+	vec3 light = PtSampleLights(origin, worldNormal, PT_LIGHT_SAMPLES, nearbyLights);
+	if (!nearbyLights) {
+		PtStoreEmpty(texel, currentOffset, geometry);
+		return;
+	}
+
+	vec3 previousView = viewPosition;
+	vec2 previousUV = uv;
+	if (!isHand) {
+		previousView = transMAD(gbufferPreviousModelView, playerPosition + cameraPosition - previousCameraPosition);
+		previousUV = (projMAD(gbufferPreviousProjection, previousView) / -previousView.z).xy * 0.5 + 0.5;
+	}
+	vec3 previousNormal = mat3(gbufferPreviousModelView) * worldNormal;
+
+	vec3 history = vec3(0.0);
+	vec2 historyMoments = vec2(0.0);
+	float historyLength = 0.0;
+	float historyWeight = 0.0;
+
+	if (previousView.z < 0.0 && clamp(previousUV, 0.0, 1.0) == previousUV) {
+		vec2 previousTexel = previousUV * renderSize / float(PT_RESOLUTION) - 0.5;
+		ivec2 baseTexel = ivec2(floor(previousTexel));
+		vec2 blend = previousTexel - vec2(baseTexel);
+		float tolerance = 0.05 - previousView.z * 0.004;
+
+		for (int tap = 0; tap < 4; ++tap) {
+			ivec2 offset = ivec2(tap & 1, tap >> 1);
+			ivec2 sampleTexel = baseTexel + offset;
+			if (any(lessThan(sampleTexel, ivec2(0))) || any(greaterThanEqual(sampleTexel, traceSize))) continue;
+
+			vec4 stored = imageLoad(ptHistoryImage, sampleTexel + previousOffset);
+			if (stored.a < 0.5 || any(isnan(stored))) continue;
+
+			vec4 storedGeometry = imageLoad(ptGeometryImage, sampleTexel + previousOffset);
+			vec2 storedUV = (vec2(PtFullPixel(sampleTexel, frameCounter - 1)) + 0.5) / renderSize;
+			vec3 storedView = PtViewPosition(storedUV, storedGeometry.y, gbufferPreviousProjection);
+			if (!isHand && abs(dot(previousNormal, storedView - previousView)) > tolerance) continue;
+			if (dot(PtUnpackNormal(storedGeometry.x), worldNormal) < 0.85) continue;
+
+			vec2 bilinear = mix(1.0 - blend, blend, vec2(offset));
+			float weight = bilinear.x * bilinear.y + 1e-3;
+			history += stored.rgb * weight;
+			historyMoments += storedGeometry.zw * weight;
+			historyLength += stored.a * weight;
+			historyWeight += weight;
+		}
+	}
+
+	float luminance = PtLuminance(light);
+	vec2 moments = vec2(luminance, luminance * luminance);
+	float sampleCount = 1.0;
+
+	if (historyWeight > 0.0) {
+		history /= historyWeight;
+		historyMoments /= historyWeight;
+		sampleCount = min(historyLength / historyWeight + 1.0, PT_HISTORY_LENGTH);
+		light = mix(history, light, 1.0 / sampleCount);
+		moments = mix(historyMoments, moments, 1.0 / sampleCount);
+	}
+
+	float variance = max(moments.y - moments.x * moments.x, 0.0);
+	if (sampleCount < 4.0) variance = max(variance, moments.x * moments.x + 0.02);
+
+	imageStore(ptWorkImage, texel, vec4(light, variance / sampleCount));
+	imageStore(ptHistoryImage, texel + currentOffset, vec4(light, sampleCount));
+	imageStore(ptGeometryImage, texel + currentOffset, vec4(geometry.xy, moments));
+}
+
+#else
+
+#if PT_PASS == 2
+	#define PT_SOURCE ptFilterImage
+	#define PT_TARGET ptWorkImage
+#else
+	#define PT_SOURCE ptWorkImage
+	#define PT_TARGET ptFilterImage
+#endif
+
+#define PT_STEP (1 << (PT_PASS - 1))
+
+const ivec2 offset3x3N[8] = ivec2[8](
+	ivec2(-1, -1), ivec2(0, -1), ivec2(1, -1),
+	ivec2(-1,  0),               ivec2(1,  0),
+	ivec2(-1,  1), ivec2(0,  1), ivec2(1,  1)
+);
+
+void main() {
+	ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 traceSize = PtTraceSize();
+	if (any(greaterThanEqual(texel, traceSize))) return;
+
+	vec4 center = imageLoad(PT_SOURCE, texel);
+	if (center.a < 0.0) {
+		imageStore(PT_TARGET, texel, center);
+		return;
+	}
+
+	ivec2 currentOffset = ivec2(0, (frameCounter & 1) * (imageSize(ptHistoryImage).y / 2));
+	vec4 result = center;
+
+	if (PT_DENOISE_AMOUNT > 0.0) {
+		float variance = 0.0;
+		float varianceWeight = 0.0;
+		for (int x = -1; x <= 1; ++x)
+		for (int y = -1; y <= 1; ++y) {
+			float sampleVariance = imageLoad(PT_SOURCE, clamp(texel + ivec2(x, y), ivec2(0), traceSize - 1)).a;
+			if (sampleVariance < 0.0) continue;
+			float weight = float((2 - abs(x)) * (2 - abs(y)));
+			variance += sampleVariance * weight;
+			varianceWeight += weight;
+		}
+		variance /= varianceWeight;
+
+		vec4 geometry = imageLoad(ptGeometryImage, texel + currentOffset);
+		vec3 normal = PtUnpackNormal(geometry.x);
+		vec3 viewNormal = mat3(gbufferModelView) * normal;
+		vec3 position = PtViewPosition(PtPixelUV(PtFullPixel(texel, frameCounter)), geometry.y, gbufferProjection);
+		float planeScale = 1.0 / (0.02 + geometry.y * 0.002);
+		float luminance = PtLuminance(center.rgb);
+		float luminanceScale = 1.0 / ((1.0 + 5.0 * PT_DENOISE_AMOUNT) * sqrt(variance) + 0.01);
+
+		float sumWeight = 1.0;
+		vec3 sumLight = center.rgb;
+		float sumVariance = center.a;
+
+		for (int i = 0; i < 8; ++i) {
+			ivec2 offset = offset3x3N[i];
+			ivec2 sampleTexel = texel + offset * PT_STEP;
+			if (any(lessThan(sampleTexel, ivec2(0))) || any(greaterThanEqual(sampleTexel, traceSize))) continue;
+
+			vec4 neighbor = imageLoad(PT_SOURCE, sampleTexel);
+			if (neighbor.a < 0.0) continue;
+
+			vec4 neighborGeometry = imageLoad(ptGeometryImage, sampleTexel + currentOffset);
+			vec3 neighborPosition = PtViewPosition(PtPixelUV(PtFullPixel(sampleTexel, frameCounter)), neighborGeometry.y, gbufferProjection);
+
+			float weight = (offset.x == 0 || offset.y == 0) ? 0.5 : 0.25;
+			weight *= pow(max(dot(normal, PtUnpackNormal(neighborGeometry.x)), 0.0), 32.0);
+			weight *= exp(-abs(dot(viewNormal, neighborPosition - position)) * planeScale
+				- abs(PtLuminance(neighbor.rgb) - luminance) * luminanceScale);
+
+			sumLight += neighbor.rgb * weight;
+			sumVariance += neighbor.a * weight * weight;
+			sumWeight += weight;
+		}
+
+		result = vec4(sumLight / sumWeight, sumVariance / (sumWeight * sumWeight));
+	}
+
+	imageStore(PT_TARGET, texel, result);
+
+	#if PT_PASS == 1
+		float sampleCount = imageLoad(ptHistoryImage, texel + currentOffset).a;
+		imageStore(ptHistoryImage, texel + currentOffset, vec4(result.rgb, sampleCount));
+	#endif
+}
+
+#endif
+
+#else
+
+layout (local_size_x = 1) in;
+const ivec3 workGroups = ivec3(1, 1, 1);
+
+void main() {}
+
+#endif

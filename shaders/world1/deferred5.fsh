@@ -43,6 +43,14 @@ flat in vec3 blocklightColor;
 
 #include "/lib/Head/Functions.inc"
 
+#ifdef PT_SHADOWS
+	#include "/lib/Lighting/PtResolve.glsl"
+#endif
+
+#ifdef COLORED_LIGHTING_ACTIVE
+	#include "/lib/Lighting/ColoredLight.glsl"
+#endif
+
 float HenyeyGreensteinPhase(in float cosTheta, in const float g) { // Henyey Greenstein
   	const float gg = sqr(g);
     float phase = 1.0 + gg - 2.0 * g * cosTheta;
@@ -401,6 +409,10 @@ void main() {
 			sunlightMult *= 1.0 - sssAmount * 0.5;
 			sceneData += subsurfaceScattering * sunlightMult;
 		}
+
+		#ifdef PT_SHADOWS
+			vec4 ptLight = PtResolveLight(worldNormal, viewPos, worldPos);
+		#endif
 
 		vec3 shadow = vec3(0.0);
 		vec3 specular = vec3(0.0);

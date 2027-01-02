@@ -6,8 +6,6 @@
 layout(location = 0) out vec2 specularData;
 layout(location = 1) out vec3 sceneData;
 
-const float shadowDistanceRenderMul = 0.0;
-
 uniform sampler2D shadowtex0;
 
 //uniform vec3 fogColor;
@@ -20,6 +18,12 @@ flat in vec3 blocklightColor;
 //in vec3 worldSunVector;
 
 #include "/lib/Head/Common.inc"
+
+#if defined PT_SHADOWS || defined PT_REFLECTIONS || defined COLORED_LIGHTING_ACTIVE
+	const float shadowDistanceRenderMul = 1.0;
+#else
+	const float shadowDistanceRenderMul = 0.0;
+#endif
 #include "/lib/Head/Uniforms.inc"
 
 //----// STRUCTS //-------------------------------------------------------------------------------//
@@ -30,6 +34,14 @@ flat in vec3 blocklightColor;
 //----// FUNCTIONS //-----------------------------------------------------------------------------//
 
 #include "/lib/Head/Functions.inc"
+
+#ifdef PT_SHADOWS
+	#include "/lib/Lighting/PtResolve.glsl"
+#endif
+
+#ifdef COLORED_LIGHTING_ACTIVE
+	#include "/lib/Lighting/ColoredLight.glsl"
+#endif
 
 #include "/lib/Atmosphere/Fogs.glsl"
 
@@ -102,6 +114,10 @@ void main() {
 		#endif
 
 		//torchlight
+		#ifdef PT_SHADOWS
+			vec4 ptLight = PtResolveLight(worldNormal, viewPos, worldPos);
+		#endif
+
 		#include "/lib/Lighting/BlockLighting.glsl"
 
 		sceneData *= albedo;

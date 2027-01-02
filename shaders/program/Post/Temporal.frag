@@ -25,7 +25,7 @@ vec3 GetClosestFragment(in ivec2 texel, in float depth) {
     vec3 closestFragment = vec3(texel, depth);
 
     for (uint i = 0u; i < 8u; ++i) {
-        ivec2 sampleTexel = offset3x3N[i] + texel;
+        ivec2 sampleTexel = clamp(offset3x3N[i] + texel, ivec2(0), ivec2(screenSize) - 1);
         float sampleDepth = texelFetch(depthtex0, sampleTexel, 0).x;
         closestFragment = sampleDepth < closestFragment.z ? vec3(sampleTexel, sampleDepth) : closestFragment;
     }
@@ -39,7 +39,7 @@ vec3 GetClosestFragment(in ivec2 texel, in float depth) {
         vec3 closestFragment = vec3(texel, depth);
 
         for (uint i = 0u; i < 8u; ++i) {
-            ivec2 sampleTexel = offset3x3N[i] + texel;
+            ivec2 sampleTexel = clamp(offset3x3N[i] + texel, ivec2(0), ivec2(screenSize) - 1);
             float sampleDepth = texelFetch(dhDepthTex0, sampleTexel, 0).x;
             closestFragment = sampleDepth < closestFragment.z ? vec3(sampleTexel, sampleDepth) : closestFragment;
         }

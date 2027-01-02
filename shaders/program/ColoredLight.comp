@@ -1,0 +1,66 @@
+#include "/Settings.glsl"
+
+#ifdef COLORED_LIGHTING_ACTIVE
+
+layout (local_size_x = 8, local_size_y = 8, local_size_z = 8) in;
+const ivec3 workGroups = ivec3(24, 12, 24);
+
+layout (rgba16f) uniform image3D clImageA;
+layout (rgba16f) uniform image3D clImageB;
+
+uniform usampler3D ptVoxelSampler;
+
+uniform vec3 cameraPosition;
+uniform vec3 previousCameraPosition;
+uniform int frameCounter;
+
+vec4 ClPrevious(in ivec3 voxel, in ivec3 size) {
+	if (any(lessThan(voxel, ivec3(0))) || any(greaterThanEqual(voxel, size))) return vec4(0.0);
+	return (frameCounter & 1) == 0 ? imageLoad(clImageB, voxel) : imageLoad(clImageA, voxel);
+}
+
+void main() {
+	ivec3 voxel = ivec3(gl_GlobalInvocationID);
+	ivec3 size = imageSize(clImageA);
+	uint data = texelFetch(ptVoxelSampler, voxel + (textureSize(ptVoxelSampler, 0) - size) / 2, 0).r;
+	uint kind = (data >> 24u) & 3u;
+
+	vec4 light = vec4(0.0);
+
+	if (kind >= 2u) {
+		light = vec4(unpackUnorm4x8(data).rgb, float((data >> 26u) & 15u) / 15.0);
+	} else if (kind == 0u) {
+		const ivec3 directions[6] = ivec3[6](
+			ivec3(1, 0, 0), ivec3(-1, 0, 0), ivec3(0, 1, 0),
+			ivec3(0, -1, 0), ivec3(0, 0, 1), ivec3(0, 0, -1)
+		);
+		ivec3 source = voxel + ivec3(floor(cameraPosition) - floor(previousCameraPosition));
+
+		float brightest = 0.0;
+		float totalWeight = 0.0;
+		vec3 color = vec3(0.0);
+		for (int i = 0; i < 6; ++i) {
+			vec4 neighbor = ClPrevious(source + directions[i], size);
+			float weight = neighbor.a * neighbor.a;
+			weight *= weight * weight;
+			color += neighbor.rgb * weight;
+			totalWeight += weight;
+			brightest = max(brightest, neighbor.a);
+		}
+
+		float level = brightest - 1.0 / 15.0;
+		if (level > 0.001 && totalWeight > 0.0) light = vec4(color / totalWeight, level);
+	}
+
+	if ((frameCounter & 1) == 0) imageStore(clImageA, voxel, light);
+	else imageStore(clImageB, voxel, light);
+}
+
+#else
+
+layout (local_size_x = 1) in;
+const ivec3 workGroups = ivec3(1, 1, 1);
+
+void main() {}
+
+#endif

@@ -108,11 +108,29 @@ GetBlocklightFalloff(mcLightmap.r);
 	}
 #endif
 
-#if defined IS_NETHER
-	if (mcLightmap.r > 1e-5) sceneData += mcLightmap.r * (ao * oneMinus(mcLightmap.r) + mcLightmap.r) * 20.0 * blocklightColor * TORCHLIGHT_BRIGHTNESS * lightSourceMask * metalMask;
-#else
-	if (mcLightmap.r > 1e-5) sceneData += mcLightmap.r * (ao * oneMinus(mcLightmap.r) + mcLightmap.r) * 2.0 * blocklightColor * TORCHLIGHT_BRIGHTNESS * lightSourceMask;
+vec3 blocklightTint = blocklightColor;
+#ifdef COLORED_LIGHTING_ACTIVE
+	if (mcLightmap.r > 1e-5) blocklightTint = ColoredBlocklight(worldPos, worldNormal, blocklightColor);
 #endif
+
+#if defined IS_NETHER
+	vec3 blocklight = mcLightmap.r * (ao * oneMinus(mcLightmap.r) + mcLightmap.r) * 20.0 * blocklightTint * metalMask;
+#else
+	vec3 blocklight = mcLightmap.r * (ao * oneMinus(mcLightmap.r) + mcLightmap.r) * 2.0 * blocklightTint;
+#endif
+	if (mcLightmap.r <= 1e-5) blocklight = vec3(0.0);
+
+#ifdef PT_SHADOWS
+	if (ptLight.a > 0.0) {
+		vec3 tracedLight = ptLight.rgb * (ao * 0.5 + 0.5);
+		#if defined IS_NETHER
+			tracedLight *= metalMask;
+		#endif
+		blocklight = mix(blocklight, tracedLight, ptLight.a);
+	}
+#endif
+
+	sceneData += blocklight * TORCHLIGHT_BRIGHTNESS * lightSourceMask;
 
 #ifdef HELD_TORCHLIGHT
 	if (heldBlockLightValue + heldBlockLightValue2 > 1e-3) {

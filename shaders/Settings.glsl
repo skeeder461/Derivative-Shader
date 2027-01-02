@@ -93,6 +93,8 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 #define SHADOW_BACKFACE_CULLING
 
+const float	shadowDistance	  = 192.0; // [64.0 80.0 96.0 112.0 128.0 160.0 192.0 224.0 256.0 320.0 384.0 512.0 768.0 1024.0 2048.0 4096.0 8192.0 16384.0 32768.0 65536.0]
+
 //#define DH_SHADOW
 
 #ifdef DH_SHADOW
@@ -252,8 +254,7 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 //#define UPSCALING
 #define RENDER_SCALE 1.0 // [0.41 0.50 0.59 0.67 0.77 1.0]
-#define UPSCALE_METHOD 4 // [0 1 2 3 4]
-#define NIS_SHARPNESS 0.50 // [0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00]
+#define UPSCALE_METHOD 4 // [0 1 3 4]
 #define LANCZOS_ANTIRING 0.60 // [0.00 0.20 0.40 0.60 0.80 1.00]
 #define TSR_HISTORY_FRAMES 8 // [2 4 8 12 16 24 32 40 48 64]
 #define TSR_SHARPNESS 0.50 // [0.30 0.40 0.50 0.60 0.70 0.80]
@@ -276,5 +277,21 @@ const ivec2 skyCaptureRes = ivec2(255, 256);
 
 
 #define DEBUG_NORMAL 0 // [0 1 2]
+
+//#define PT_SHADOWS
+//#define PT_REFLECTIONS
+
+#define PT_VOXEL_DISTANCE 48 // [16 24 32 48 64 128 256]
+#define PT_LIGHT_SAMPLES 4 // [1 2 3 4]
+#define PT_DENOISE_STRENGTH 0.4 // [0.0 0.1 0.2 0.3 0.4 0.5 0.6 0.7 0.8 0.9 1.0]
+#define PT_BOUNCES 1 // [1 2 3 4]
+#define PT_RESOLUTION 2 // [1 2]
+#define COLORED_LIGHTING
+#ifdef COLORED_LIGHTING
+	#ifndef PT_SHADOWS
+		#define COLORED_LIGHTING_ACTIVE
+	#endif
+#endif
+
 
 #endif

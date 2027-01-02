@@ -21,7 +21,7 @@ uniform float rainStrength;
 #define minOf(a, b, c, d, e, f, g, h, i) min(a, min(b, min(c, min(d, min(e, min(f, min(g, min(h, i))))))))
 #define maxOf(a, b, c, d, e, f, g, h, i) max(a, max(b, max(c, max(d, max(e, max(f, max(g, max(h, i))))))))
 
-#define SampleColor(texel) texelFetch(colortex3, texel, 0).rgb
+#define SampleColor(texel) texelFetch(colortex3, clamp(texel, ivec2(0), textureSize(colortex3, 0) - 1), 0).rgb
 
 vec3 CASFilter(in ivec2 texel) {
     #if !defined CAS_ENABLED || defined RENDER_SCALED
@@ -186,9 +186,10 @@ vec3 ApplyChromaticAberration(vec2 uv, vec3 color) {
 	float fovMask = mix(dist * 2.3, 1.0, 0.5);
 	float amount = CHROMATIC_ABERRATION_STRENGTH * fovMask;
 	vec2 offset = coord * amount;
-	color.r = texture(colortex3, uv + offset).r;
+	vec2 halfPixel = 0.5 / vec2(textureSize(colortex3, 0));
+	color.r = texture(colortex3, clamp(uv + offset, halfPixel, 1.0 - halfPixel)).r;
 	color.g = texture(colortex3, uv).g;
-	color.b = texture(colortex3, uv - offset).b;
+	color.b = texture(colortex3, clamp(uv - offset, halfPixel, 1.0 - halfPixel)).b;
 	return color;
 }
 

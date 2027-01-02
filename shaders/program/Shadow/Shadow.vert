@@ -28,6 +28,10 @@ uniform mat4 shadowProjection;
 
 #include "/lib/Lighting/ShadowDistortion.glsl"
 
+#if defined PT_SHADOWS || defined PT_REFLECTIONS || defined COLORED_LIGHTING_ACTIVE
+	#include "/lib/Lighting/VoxelWriter.glsl"
+#endif
+
 //----// MAIN //----------------------------------------------------------------------------------//
 void main() {
 	if (blockEntityId == 10030) {
@@ -53,6 +57,10 @@ void main() {
 
 	viewPos = transMAD(gl_ModelViewMatrix, gl_Vertex.xyz);
 	minecraftPos = transMAD(shadowModelViewInverse, viewPos) + cameraPosition;
+
+	#if defined PT_SHADOWS || defined PT_REFLECTIONS || defined COLORED_LIGHTING_ACTIVE
+		PtStoreVoxel(minecraftPos - cameraPosition, tint);
+	#endif
 
 	gl_Position.xyz = DistortShadowSpace(projMAD(gl_ProjectionMatrix, viewPos));
 	gl_Position.w = 1.0;
